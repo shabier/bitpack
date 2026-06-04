@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>bitpack demo</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      body {
+        max-width: 640px;
+        margin: 2rem auto;
+        padding: 0 1.25rem;
+      }
+      h1 {
+        margin: 0 0 0.25rem;
+        font-size: 1.4rem;
+      }
+      .sub {
+        color: #888;
+        margin: 0 0 1.5rem;
+      }
+      fieldset {
+        border: 1px solid #8884;
+        border-radius: 6px;
+        padding: 0.75rem 1rem;
+        margin: 0 0 1rem;
+      }
+      legend {
+        padding: 0 0.4rem;
+        font-weight: 600;
+        font-size: 0.85rem;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: #888;
+      }
+      label {
+        display: block;
+        margin: 0.4rem 0;
+      }
+      input[type="number"] {
+        width: 6rem;
+        padding: 0.25rem 0.4rem;
+        font: inherit;
+      }
+      .row {
+        display: flex;
+        gap: 1rem;
+        flex-wrap: wrap;
+      }
+      .code-block {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        background: #8881;
+        border: 1px solid #8884;
+        border-radius: 6px;
+        padding: 0.75rem 1rem;
+        word-break: break-all;
+      }
+      .code {
+        font-size: 1.75rem;
+        letter-spacing: 0.08em;
+      }
+      .url {
+        font-size: 0.85rem;
+        color: #555;
+      }
+      .actions {
+        margin-top: 0.75rem;
+        display: flex;
+        gap: 0.5rem;
+      }
+      button {
+        font: inherit;
+        padding: 0.4rem 0.8rem;
+        border: 1px solid #8886;
+        border-radius: 6px;
+        background: #8881;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #8882;
+      }
+      .err {
+        color: #c33;
+        margin-top: 0.5rem;
+        min-height: 1.2em;
+      }
+      .meta {
+        margin-top: 1.5rem;
+        font-size: 0.85rem;
+        color: #888;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>bitpack demo</h1>
+    <p class="sub">
+      Form ⇄ <code>?c=…</code> query param. Change anything → URL updates.
+      Refresh / share → state restores from the code.
+    </p>
+
+    <form id="form">
+      <fieldset>
+        <legend>theme</legend>
+        <div class="row" id="theme-group"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>sort</legend>
+        <div class="row" id="sort-group"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>page</legend>
+        <label>
+          <input type="number" id="page" min="0" max="999" step="1" />
+          <span style="color: #888"> (0–999)</span>
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>compact</legend>
+        <label>
+          <input type="checkbox" id="compact" />
+          compact mode
+        </label>
+      </fieldset>
+    </form>
+
+    <div class="code-block">
+      <div>code: <span class="code" id="code">—</span></div>
+      <div class="url" id="full-url"></div>
+      <div class="actions">
+        <button type="button" id="copy">Copy URL</button>
+        <button type="button" id="randomize">Randomize state</button>
+        <button type="button" id="reset">Reset</button>
+      </div>
+      <div class="err" id="err"></div>
+    </div>
+
+    <p class="meta">
+      LEN=<span id="len"></span>, totalBits=<span id="total-bits"></span>,
+      checksumBits=<span id="checksum-bits"></span>,
+      alphabet=<span id="alphabet"></span>.
+      Open the same URL in a new tab — or hit <kbd>⌘R</kbd> — and the form should rehydrate.
+    </p>
+
+    <script type="module">
+      import { createCodec, bitsFor } from "./bitpack.js";
+
+      // Same schema and config as the README example / bitpack.test.ts fixture.
+      const THEMES = ["light", "dark", "auto", "hc"];
+      const SORTS = ["new", "top", "hot"];
+      const SCHEMA = [
+        { key: "theme",   bits: bitsFor(4, 4), values: THEMES },
+        { key: "sort",    bits: bitsFor(3, 1), values: SORTS },
+        { key: "page",    bits: bitsFor(1000), min: 0, max: 999 },
+        { key: "compact", bits: bitsFor(2),    values: [false, true] },
+        { key: "_reserved", bits: 36, reserved: true },
+      ];
+      const DEFAULT_STATE = {
+        theme: "light",
+        sort: "new",
+        page: 0,
+        compact: false,
+      };
+
+      const codec = createCodec({
+        schema: SCHEMA,
+        totalBits: 58,
+        checksumBits: 6,
+        alphabet: "base62",
+      });
+      document.getElementById("len").textContent = String(codec.LEN);
+      document.getElementById("total-bits").textContent = String(codec.totalBits);
+      document.getElementById("checksum-bits").textContent = String(codec.checksumBits);
+      document.getElementById("alphabet").textContent = codec.alphabet;
+
+      function makeRadioGroup(containerId, name, values) {
+        const el = document.getElementById(containerId);
+        for (const v of values) {
+          const id = `${name}-${v}`;
+          const wrap = document.createElement("label");
+          wrap.innerHTML = `<input type="radio" name="${name}" value="${v}" id="${id}" /> ${v}`;
+          el.appendChild(wrap);
+        }
+      }
+      makeRadioGroup("theme-group", "theme", THEMES);
+      makeRadioGroup("sort-group", "sort", SORTS);
+
+      const $err = document.getElementById("err");
+      const $code = document.getElementById("code");
+      const $url = document.getElementById("full-url");
+      const $page = document.getElementById("page");
+      const $compact = document.getElementById("compact");
+
+      function readForm() {
+        return {
+          theme: document.querySelector('input[name="theme"]:checked').value,
+          sort: document.querySelector('input[name="sort"]:checked').value,
+          page: Math.max(0, Math.min(999, parseInt($page.value, 10) || 0)),
+          compact: $compact.checked,
+        };
+      }
+
+      function writeForm(state) {
+        document.querySelector(
+          `input[name="theme"][value="${state.theme}"]`,
+        ).checked = true;
+        document.querySelector(
+          `input[name="sort"][value="${state.sort}"]`,
+        ).checked = true;
+        $page.value = String(state.page);
+        $compact.checked = !!state.compact;
+      }
+
+      function setErr(msg, color) {
+        $err.style.color = color || "";
+        $err.textContent = msg;
+      }
+
+      function render({ keepErr = false } = {}) {
+        if (!keepErr) setErr("");
+        try {
+          const state = readForm();
+          const code = codec.pack(state);
+          $code.textContent = code;
+          const u = new URL(window.location.href);
+          u.search = `?c=${code}`;
+          $url.textContent = u.toString();
+          history.replaceState(null, "", `?c=${code}`);
+        } catch (e) {
+          setErr(`pack error: ${e.message}`, "#c33");
+        }
+      }
+
+      function loadFromUrl() {
+        const params = new URLSearchParams(window.location.search);
+        const c = params.get("c");
+        if (!c) {
+          writeForm(DEFAULT_STATE);
+          render();
+          return;
+        }
+        try {
+          const state = codec.unpack(c);
+          writeForm(state);
+          render();
+        } catch (e) {
+          writeForm(DEFAULT_STATE);
+          render({ keepErr: true });
+          setErr(`bad code "${c}": ${e.message}. Reset to default.`, "#c33");
+        }
+      }
+
+      document.getElementById("form").addEventListener("input", render);
+      document.getElementById("form").addEventListener("change", render);
+
+      document.getElementById("copy").addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(window.location.href);
+          $err.style.color = "#393";
+          $err.textContent = "URL copied.";
+          setTimeout(() => {
+            $err.style.color = "";
+            $err.textContent = "";
+          }, 1500);
+        } catch (e) {
+          $err.textContent = `copy failed: ${e.message}`;
+        }
+      });
+
+      document.getElementById("randomize").addEventListener("click", () => {
+        writeForm({
+          theme: THEMES[Math.floor(Math.random() * THEMES.length)],
+          sort: SORTS[Math.floor(Math.random() * SORTS.length)],
+          page: Math.floor(Math.random() * 1000),
+          compact: Math.random() < 0.5,
+        });
+        render();
+      });
+
+      document.getElementById("reset").addEventListener("click", () => {
+        writeForm(DEFAULT_STATE);
+        render();
+      });
+
+      window.addEventListener("popstate", loadFromUrl);
+
+      loadFromUrl();
+    </script>
+  </body>
+</html>
